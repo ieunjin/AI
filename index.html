@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>쓰레기 분리배출 가이드</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Custom Tailwind Configuration -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'green-main': '#4CAF50',
+                        'green-light': '#81C784',
+                        'blue-recycle': '#1976D2',
+                        'gray-bg': '#f5f5f5',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'Noto Sans', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .loading-dot {
+            animation: bounce 0.6s infinite alternate;
+        }
+        .loading-dot:nth-child(2) {
+            animation-delay: 0.2s;
+        }
+        .loading-dot:nth-child(3) {
+            animation-delay: 0.4s;
+        }
+        @keyframes bounce {
+            to {
+                transform: translateY(-8px);
+                opacity: 0.6;
+            }
+        }
+        /* Custom scrollbar for better look */
+        #result-area {
+            max-height: 70vh;
+            overflow-y: auto;
+            border: 1px solid #e0e0e0;
+        }
+    </style>
+</head>
+<body class="bg-gray-bg min-h-screen p-4 sm:p-8 flex items-start justify-center font-sans">
+    
+    <div class="w-full max-w-3xl bg-white shadow-2xl rounded-xl p-6 sm:p-8 space-y-6">
+        <header class="text-center space-y-2">
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-green-main">
+                <span class="inline-block align-middle mr-2">♻️</span> 
+                분리배출 마법사
+            </h1>
+            <p class="text-lg text-gray-600">궁금한 쓰레기 품목을 검색해 보세요!</p>
+        </header>
+
+        <!-- Search Input and Button -->
+        <div class="flex flex-col sm:flex-row gap-3">
+            <input type="text" id="search-input" placeholder="예: 플라스틱 병, 치킨 뼈, 아이스팩, 칫솔"
+                   class="flex-grow p-4 border-2 border-green-light focus:border-green-main focus:ring-green-main rounded-lg text-gray-800 text-lg transition duration-200 shadow-inner">
+            <button id="search-button"
+                    class="bg-green-main hover:bg-green-dark text-white font-bold py-3 px-6 rounded-lg shadow-md hover:shadow-lg transition duration-200 transform hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed text-lg sm:w-auto">
+                검색
+            </button>
+        </div>
+
+        <!-- Loading Indicator & Error Message -->
+        <div id="status-message" class="text-center text-blue-recycle text-lg font-medium hidden">
+            <div class="flex items-center justify-center space-x-2 p-2">
+                <div class="loading-dot w-3 h-3 bg-blue-recycle rounded-full"></div>
+                <div class="loading-dot w-3 h-3 bg-blue-recycle rounded-full"></div>
+                <div class="loading-dot w-3 h-3 bg-blue-recycle rounded-full"></div>
+                <span>검색 중... (잠시만 기다려 주세요)</span>
+            </div>
+        </div>
+        
+        <!-- Results Area -->
+        <div id="result-area" class="bg-white p-4 sm:p-6 rounded-lg shadow-inner mt-4 transition-all duration-300">
+            <p id="initial-message" class="text-gray-500 text-center text-base sm:text-lg p-8">
+                궁금한 품목을 입력하고 '검색' 버튼을 눌러 정확한 분리배출 방법을 확인하세요.
+            </p>
+            <!-- Generated content will be inserted here -->
+        </div>
+
+        <!-- API Info for Context -->
+        <div class="text-xs text-gray-400 text-center pt-4">
+            <p>이 정보는 Gemini AI 모델과 Google Search grounding을 통해 생성된 것으로, 최신 환경부 지침을 반영할 수 있습니다.</p>
+        </div>
+    </div>
+
+    <!-- Firebase Imports for Environment Compliance -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        // Firestore is initialized but not used for this simple app, keeping setup minimal
+        // import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // --- MANDATORY GLOBAL VARIABLE SETUP ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-recycle-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        let db = null;
+        let auth = null;
+        let userId = null;
+
+        /**
+         * Initializes Firebase and authenticates the user.
+         */
+        async function initializeFirebase() {
+            if (Object.keys(firebaseConfig).length === 0) {
+                console.error("Firebase configuration is missing.");
+                return;
+            }
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                // db = getFirestore(app); // Not needed for this app, but here for reference
+                
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        console.log("Firebase Auth Ready. User ID:", userId);
+                    } else {
+                        console.log("Firebase Auth Ready. User is signed out.");
+                        // For a simple app like this, we'll rely on the initial sign-in logic below.
+                    }
+                });
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+            } catch (error) {
+                console.error("Firebase initialization or authentication failed:", error);
+            }
+        }
+
+        initializeFirebase();
+
+        // --- Main Application Logic (Using the API Call) ---
+
+        const searchInput = document.getElementById('search-input');
+        const searchButton = document.getElementById('search-button');
+        const resultArea = document.getElementById('result-area');
+        const statusMessage = document.getElementById('status-message');
+        const initialMessage = document.getElementById('initial-message');
+
+        const API_KEY = ""; // The environment will provide the key if needed.
+        const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${API_KEY}`;
+        const MAX_RETRIES = 5;
+
+        /**
+         * Converts Markdown text to HTML for display, including proper list handling.
+         * @param {string} markdownText The raw text from the API.
+         * @returns {string} HTML formatted text.
+         */
+        function markdownToHtml(markdownText) {
+            let html = markdownText
+                // Headings (H2 for main guide)
+                .replace(/^## (.*$)/gim, '<h3 class="text-xl font-semibold mt-4 mb-2 text-green-main">$1</h3>')
+                // Bold text
+                .replace(/\*\*(.*?)\*\*/gim, '<strong>$1</strong>')
+                .replace(/__(.*?)__/gim, '<strong>$1</strong>')
+                // Lists (assuming simple markdown lists for output)
+                .replace(/^\* (.*$)/gim, '<li class="mb-1 ml-4 list-disc text-gray-700">$1</li>')
+                .replace(/^- (.*$)/gim, '<li class="mb-1 ml-4 list-disc text-gray-700">$1</li>');
+            
+            // Wrap list items in <ul> if they exist
+            if (html.includes('<li')) {
+                // Simple wrapping logic: check if <ul> is already present, if not, wrap blocks of <li>
+                html = html.split('\n').map(line => {
+                    if (line.startsWith('<li')) {
+                        return line;
+                    }
+                    return line + '\n';
+                }).join('');
+                
+                html = html.replace(/(\s*<li[\s\S]*?<\/li>\s*)/g, (match) => {
+                    if (!match.startsWith('<ul>') && !match.startsWith('</ul>')) {
+                        return '<ul class="pl-4 mb-4">' + match + '</ul>';
+                    }
+                    return match;
+                });
+            }
+
+            // Paragraphs and line breaks
+            html = html.split('\n').filter(line => line.trim().length > 0 && !line.startsWith('<h') && !line.startsWith('<ul') && !line.startsWith('<li') && !line.startsWith('</ul>')).map(line => 
+                `<p class="mb-3 text-gray-800 leading-relaxed">${line.trim()}</p>`
+            ).join('');
+            
+            return html;
+        }
+
+        /**
+         * Handles the API call with exponential backoff.
+         * @param {Object} payload The API request payload.
+         * @param {number} attempt Current attempt number.
+         */
+        async function fetchWithRetry(payload, attempt = 1) {
+            const delay = Math.pow(2, attempt) * 100 + Math.random() * 100;
+
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    if (response.status === 429 && attempt < MAX_RETRIES) {
+                        console.warn(`Attempt ${attempt} failed with 429. Retrying in ${delay.toFixed(0)}ms.`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        return fetchWithRetry(payload, attempt + 1);
+                    }
+                    throw new Error(`API request failed with status: ${response.status}`);
+                }
+
+                return response.json();
+
+            } catch (error) {
+                if (attempt < MAX_RETRIES) {
+                    console.error(`Attempt ${attempt} failed. Retrying in ${delay.toFixed(0)}ms.`, error);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    return fetchWithRetry(payload, attempt + 1);
+                }
+                throw new Error("Failed to connect to the API after multiple retries.");
+            }
+        }
+        
+        /**
+         * Calls the Gemini API to get recycling instructions.
+         * @param {string} item The item to search for.
+         */
+        async function getRecyclingInstructions(item) {
+            const systemPrompt = `당신은 한국의 환경부에서 제공하는 공식 쓰레기 분리배출 안내 봇입니다.
+            사용자가 입력한 품목에 대해 가장 정확하고 상세한 분리수거 방법을 단계별로 한국어로 설명해주세요.
+            설명은 **볼드체**를 사용하여 핵심 단계를 강조하고, 목록(\* 또는 - 사용)을 사용하여 정리해주세요.
+            만약 분리수거가 불가능한 품목이면 그 이유와 일반쓰레기(종량제 봉투)에 버려야 함을 명확히 알려주세요.
+            답변 마지막에는 분리배출 관련 일반적인 주의사항을 덧붙여주세요.
+            `;
+            
+            const userQuery = `"${item}"의 분리배출 방법`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                tools: [{ "google_search": {} }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            try {
+                const result = await fetchWithRetry(payload);
+                const candidate = result.candidates?.[0];
+
+                if (!candidate || !candidate.content?.parts?.[0]?.text) {
+                    throw new Error("API 응답에서 유효한 텍스트를 찾을 수 없습니다.");
+                }
+
+                const text = candidate.content.parts[0].text;
+                let sources = [];
+                const groundingMetadata = candidate.groundingMetadata;
+
+                if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                    sources = groundingMetadata.groundingAttributions
+                        .map(attribution => ({
+                            uri: attribution.web?.uri,
+                            title: attribution.web?.title,
+                        }))
+                        .filter(source => source.uri && source.title);
+                }
+
+                return { text, sources };
+
+            } catch (error) {
+                console.error("API 호출 중 오류 발생:", error);
+                throw new Error(`정보를 가져오는 데 실패했습니다: ${error.message}`);
+            }
+        }
+
+        /**
+         * Main function to handle the search process.
+         */
+        async function handleSearch() {
+            const item = searchInput.value.trim();
+
+            if (!item) {
+                // Custom modal/message box replacement for alert()
+                displayStatus('검색어를 입력해 주세요.', 'text-red-500');
+                return;
+            }
+
+            // 1. UI update: Start loading
+            initialMessage.classList.add('hidden');
+            resultArea.innerHTML = '';
+            statusMessage.classList.remove('hidden');
+            searchButton.disabled = true;
+            searchInput.disabled = true;
+            displayStatus(null); // Clear previous status
+
+            try {
+                // 2. Fetch data
+                const { text, sources } = await getRecyclingInstructions(item);
+
+                // 3. Render main content
+                const htmlContent = markdownToHtml(text);
+                
+                let sourceHtml = '';
+                if (sources.length > 0) {
+                    // Title for sources
+                    sourceHtml += '<div class="mt-8 pt-4 border-t border-gray-200">';
+                    sourceHtml += '<h4 class="text-sm font-bold text-gray-600 mb-2">출처 정보 (Grounding Sources)</h4>';
+                    // List of sources
+                    sourceHtml += '<ul class="space-y-1 text-xs text-gray-500">';
+                    sources.forEach((source, index) => {
+                        sourceHtml += `<li>${index + 1}. <a href="${source.uri}" target="_blank" class="hover:underline">${source.title || source.uri}</a></li>`;
+                    });
+                    sourceHtml += '</ul>';
+                    sourceHtml += '</div>';
+                }
+
+                resultArea.innerHTML = `
+                    <h2 class="text-2xl font-bold mb-4 text-blue-recycle">
+                        🔍 검색 결과: "${item}"
+                    </h2>
+                    <div class="prose max-w-none text-base">
+                        ${htmlContent}
+                    </div>
+                    ${sourceHtml}
+                `;
+
+            } catch (error) {
+                console.error(error);
+                resultArea.innerHTML = `
+                    <div class="bg-red-50 border-l-4 border-red-400 p-4 rounded-md">
+                        <p class="font-bold text-red-700">오류 발생</p>
+                        <p class="text-red-600">${error.message}</p>
+                        <p class="text-red-600">잠시 후 다시 시도해 주세요.</p>
+                    </div>
+                `;
+            } finally {
+                // 4. UI update: Stop loading
+                statusMessage.classList.add('hidden');
+                searchButton.disabled = false;
+                searchInput.disabled = false;
+            }
+        }
+
+        /**
+         * Displays a temporary status or error message.
+         * @param {string | null} message The message to display.
+         * @param {string} colorClass Tailwind text color class.
+         */
+        function displayStatus(message, colorClass = 'text-red-500') {
+            const currentStatusText = statusMessage.querySelector('span');
+            const loadingDots = statusMessage.querySelector('.flex');
+
+            if (message) {
+                statusMessage.classList.remove('hidden');
+                loadingDots.classList.add('hidden');
+                currentStatusText.textContent = message;
+                currentStatusText.className = `${colorClass} text-lg font-medium`;
+                
+                // Automatically hide the error message after 5 seconds
+                setTimeout(() => {
+                    statusMessage.classList.add('hidden');
+                    currentStatusText.textContent = '';
+                }, 5000);
+            } else {
+                // Reset to loading state
+                loadingDots.classList.remove('hidden');
+                currentStatusText.textContent = '검색 중... (잠시만 기다려 주세요)';
+                currentStatusText.className = 'text-blue-recycle text-lg font-medium';
+            }
+        }
+
+        // --- Event Listeners ---
+        searchButton.addEventListener('click', handleSearch);
+        searchInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                handleSearch();
+            }
+        });
+
+    </script>
+</body>
+</html>
